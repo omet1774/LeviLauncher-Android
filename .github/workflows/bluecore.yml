@@ -1,0 +1,64 @@
+name: Build BlueCore
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Turn LeviLauncher into BlueCore
+        run: |
+          python3 - <<'PY'
+          import re, glob, json, pathlib
+          P = pathlib.Path
+          g = P("app/build.gradle"); s = g.read_text()
+          dep = "implementation files('libs/discord_partner_sdk.aar')"
+          assert dep in s
+          s = s.replace(dep, "")
+          head, mark, tail = s.partition("debug {\n            debuggable false")
+          assert mark
+          for k in ("minifyEnabled", "mappingFileUploadEnabled", "nativeSymbolUploadEnabled"):
+              tail = tail.replace(k + " true", k + " false", 1)
+          g.write_text(head + mark + tail)
+          P("app/src/main/java/org/levimc/launcher/core/discord/DiscordPresence.java").write_text(
+              "package org.levimc.launcher.core.discord;\n"
+              "public final class DiscordPresence {\n"
+              "  public static void initialize(android.app.Application a) {}\n"
+              "  public static boolean isConfigured() { return false; }\n"
+              "  public static void refresh() {}\n"
+              "  public static void shutdown() {}\n"
+              "}\n")
+          for f in glob.glob("app/src/main/res/values*/strings.xml"):
+              p = P(f)
+              p.write_text(re.sub(r'(<string name="app_name"[^>]*>)[^<]*', r'\1BlueCore', p.read_text("utf-8")), "utf-8")
+          client = {"client_info": {"mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+                    "android_client_info": {"package_name": "org.levimc.launcher"}},
+                    "api_key": [{"current_key": "AIzaSyCIOnlyPlaceholderKey"}]}
+          P("app/google-services.json").write_text(json.dumps({"project_info": {"project_number": "000000000000",
+              "project_id": "ci-placeholder"}, "client": [client], "configuration_version": "1"}))
+          PY
+      - uses: actions/setup-java@v6
+        with:
+          java-version: "21"
+          distribution: temurin
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "build-tools;35.0.0"
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "2.9.9"
+      - uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28c
+          link-to-sdk: true
+      - run: chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BlueCore-apk
+          path: app/build/outputs/apk/debug/*.apk
